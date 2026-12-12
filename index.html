@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Panel Emisor SMS Directo</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-900 text-white min-h-screen p-4 font-sans">
+
+  <div class="max-w-md mx-auto bg-slate-800 rounded-2xl p-6 shadow-xl border border-slate-700">
+    <h1 class="text-xl font-bold text-emerald-400 mb-1">Emisor Directo de Cobros</h1>
+    <p class="text-xs text-slate-400 mb-5">Completa cliente, número y monto; el mensaje se arma solo.</p>
+
+    <form id="smsForm" class="space-y-4">
+      <div>
+        <label class="block text-sm font-medium text-slate-300 mb-1">Nombre del cliente</label>
+        <input type="text" id="cliente" placeholder="Ej: Carlos López" required
+          class="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-600 text-white focus:outline-none focus:border-emerald-400">
+      </div>
+
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-sm font-medium text-slate-300 mb-1">Número (8 dígitos)</label>
+          <input type="tel" id="telefono" placeholder="Ej: 99887766" required
+            class="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-600 text-white focus:outline-none focus:border-emerald-400">
+        </div>
+
+        <div>
+          <label class="block text-sm font-medium text-slate-300 mb-1">Monto (L.)</label>
+          <input type="text" id="monto" placeholder="Ej: 1,450.00" required
+            class="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-600 text-white focus:outline-none focus:border-emerald-400">
+        </div>
+      </div>
+
+      <div>
+        <label class="block text-sm font-medium text-slate-300 mb-1">Tipo de aviso</label>
+        <select id="plantilla"
+          class="w-full px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-600 text-white text-sm focus:outline-none focus:border-emerald-400">
+          <option value="vencido">Saldo vencido (urgente)</option>
+          <option value="preventivo">Recordatorio previo a fecha</option>
+          <option value="ultimo">Último aviso antes de gestión</option>
+        </select>
+      </div>
+
+      <div>
+        <label class="block text-sm font-medium text-slate-300 mb-1">Mensaje generado (editable)</label>
+        <textarea id="mensaje" rows="3" maxlength="160" required
+          class="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-600 text-white text-sm focus:outline-none focus:border-emerald-400"></textarea>
+        <div class="text-right text-xs text-slate-400 mt-1"><span id="contador">0</span>/160</div>
+      </div>
+
+      <button type="submit" id="btnEnviar"
+        class="w-full py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold text-base transition shadow-lg">
+        ENVIAR MENSAJE AHORA
+      </button>
+    </form>
+
+    <div id="estado" class="mt-4 text-center text-sm font-medium hidden"></div>
+
+    <div class="mt-6 pt-4 border-t border-slate-700">
+      <h2 class="text-xs uppercase tracking-wider text-slate-400 mb-2">Últimos envíos en cola</h2>
+      <ul id="listaCola" class="space-y-2 text-xs text-slate-300"></ul>
+    </div>
+  </div>
+
+  <script>
+    const DB_URL = "https://avisos-cobro-default-rtdb.firebaseio.com/cola_sms.json";
+
+    const clienteInput = document.getElementById('cliente');
+    const montoInput = document.getElementById('monto');
+    const plantillaSelect = document.getElementById('plantilla');
+    const textarea = document.getElementById('mensaje');
+    const contador = document.getElementById('contador');
+
+    function actualizarMensaje() {
+      const nombre = clienteInput.value.trim() || "Cliente";
+      const monto = montoInput.value.trim() || "0.00";
+      const tipo = plantillaSelect.value;
+
+      let texto = "";
+      if (tipo === "vencido") {
+        texto = `AVISO URGENTE: ${nombre}, su cuenta presenta saldo vencido de L. ${monto}. Evite recargos comunicándose hoy con su asesor.`;
+      } else if (tipo === "preventivo") {
+        texto = `RECORDATORIO: ${nombre}, su cuota de L. ${monto} está próxima a vencer. Realice su pago a tiempo y evite cargos.`;
+      } else {
+        texto = `ULTIMO AVISO: ${nombre}, saldo pendiente de L. ${monto}. Comuníquese hoy mismo para regularizar su cuenta.`;
+      }
+
+      textarea.value = texto.slice(0, 160);
+      contador.textContent = textarea.value.length;
+    }
+
+    clienteInput.addEventListener('input', actualizarMensaje);
+    montoInput.addEventListener('input', actualizarMensaje);
+    plantillaSelect.addEventListener('change', actualizarMensaje);
+    textarea.addEventListener('input', () => {
+      contador.textContent = textarea.value.length;
+    });
+
+    actualizarMensaje();
+
+    document.getElementById('smsForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('btnEnviar');
+      const estado = document.getElementById('estado');
+      const cliente = clienteInput.value.trim();
+      const monto = montoInput.value.trim();
+      let tel = document.getElementById('telefono').value.trim().replace(/\s+/g, '');
+
+      if (/^\d{8}$/.test(tel)) tel = '+504' + tel;
+
+      const texto = textarea.value.trim();
+
+      btn.disabled = true;
+      btn.textContent = "ENVIANDO A LA COLA...";
+
+      try {
+        const res = await fetch(DB_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            cliente: cliente,
+            monto: monto,
+            telefono: tel,
+            mensaje: texto,
+            estado: "pendiente",
+            fecha: new Date().toLocaleString('es-HN')
+          })
+        });
+
+        if (!res.ok) throw new Error("Error al guardar en Firebase");
+
+        estado.textContent = "✅ Enviado a tu teléfono emisor";
+        estado.className = "mt-4 text-center text-sm font-medium text-emerald-400";
+        estado.classList.remove('hidden');
+
+        clienteInput.value = '';
+        montoInput.value = '';
+        document.getElementById('telefono').value = '';
+        actualizarMensaje();
+        cargarCola();
+      } catch (err) {
+        estado.textContent = "❌ Error: verifica las reglas de Firebase";
+        estado.className = "mt-4 text-center text-sm font-medium text-rose-400";
+        estado.classList.remove('hidden');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "ENVIAR MENSAJE AHORA";
+      }
+    });
+
+    async function cargarCola() {
+      try {
+        const res = await fetch(DB_URL);
+        const data = await res.json();
+        const lista = document.getElementById('listaCola');
+        lista.innerHTML = '';
+        if (!data) {
+          lista.innerHTML = '<li class="text-slate-500">Sin mensajes registrados.</li>';
+          return;
+        }
+        const items = Object.values(data).reverse().slice(0, 5);
+        items.forEach(item => {
+          const li = document.createElement('li');
+          li.className = "bg-slate-900/70 p-2.5 rounded-lg border border-slate-700/60 flex justify-between items-center gap-2";
+          li.innerHTML = `
+            <div class="truncate">
+              <span class="font-bold text-white">${item.cliente || ''} (${item.telefono})</span>: <span class="text-slate-400">${item.mensaje}</span>
+            </div>
+            <span class="px-2 py-0.5 rounded text-[10px] font-bold ${item.estado === 'enviado' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-400'}">
+              ${item.estado.toUpperCase()}
+            </span>
+          `;
+          lista.appendChild(li);
+        });
+      } catch (e) {}
+    }
+
+    cargarCola();
+    setInterval(cargarCola, 5000);
+  </script>
+</body>
+</html>
