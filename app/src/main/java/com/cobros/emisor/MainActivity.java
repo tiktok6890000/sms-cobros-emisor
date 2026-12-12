@@ -9,9 +9,11 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.telephony.SmsManager;
+import android.text.InputType;
 import android.view.Gravity;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -45,7 +47,9 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvContador;
     private TextView tvRegistro;
     private CheckBox cbFlash;
+    private EditText etNumeroPrueba;
     private Button btnToggle;
+    private Button btnProbarSms;
 
     private boolean emisorActivo = false;
     private int enviadosEnSesion = 0;
@@ -112,7 +116,7 @@ public class MainActivity extends AppCompatActivity {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 dp(54)
         );
-        btnParams.setMargins(0, 0, 0, dp(20));
+        btnParams.setMargins(0, 0, 0, dp(12));
         btnToggle.setLayoutParams(btnParams);
         btnToggle.setGravity(Gravity.CENTER);
         btnToggle.setOnClickListener(v -> {
@@ -123,6 +127,36 @@ public class MainActivity extends AppCompatActivity {
             }
         });
         root.addView(btnToggle);
+
+        etNumeroPrueba = new EditText(this);
+        etNumeroPrueba.setHint("Número de prueba (ej. 99999999)");
+        etNumeroPrueba.setHintTextColor(Color.parseColor("#94A3B8"));
+        etNumeroPrueba.setTextColor(Color.WHITE);
+        etNumeroPrueba.setBackgroundColor(Color.parseColor("#1E293B"));
+        etNumeroPrueba.setInputType(InputType.TYPE_CLASS_PHONE);
+        etNumeroPrueba.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams etParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        etParams.setMargins(0, 0, 0, dp(10));
+        etNumeroPrueba.setLayoutParams(etParams);
+        root.addView(etNumeroPrueba);
+
+        btnProbarSms = new Button(this);
+        btnProbarSms.setText("PROBAR ENVÍO SMS");
+        btnProbarSms.setTextColor(Color.WHITE);
+        btnProbarSms.setBackgroundColor(Color.parseColor("#3A86FF"));
+        btnProbarSms.setTextSize(15f);
+        LinearLayout.LayoutParams testBtnParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(48)
+        );
+        testBtnParams.setMargins(0, 0, 0, dp(18));
+        btnProbarSms.setLayoutParams(testBtnParams);
+        btnProbarSms.setGravity(Gravity.CENTER);
+        btnProbarSms.setOnClickListener(v -> enviarSmsDePrueba());
+        root.addView(btnProbarSms);
 
         TextView tvEncabezadoLog = new TextView(this);
         tvEncabezadoLog.setText("Registro de actividad:\nListo para iniciar.");
@@ -164,6 +198,24 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    private void enviarSmsDePrueba() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS)
+                != PackageManager.PERMISSION_GRANTED) {
+            solicitarPermisosSiFaltan();
+            agregarLog("Concede el permiso de SMS para enviar la prueba.");
+            return;
+        }
+
+        String telefono = etNumeroPrueba.getText().toString().trim();
+        if (telefono.isEmpty()) {
+            agregarLog("Escribe un número de prueba antes de enviar.");
+            return;
+        }
+
+        String mensajePrueba = "Prueba Emisor SMS Banco Azteca";
+        ejecutarEnvioSms(telefono, mensajePrueba, cbFlash.isChecked());
+    }
+
     private void iniciarEmisor() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS)
                 != PackageManager.PERMISSION_GRANTED) {
@@ -180,7 +232,7 @@ public class MainActivity extends AppCompatActivity {
         agregarLog("Emisor activado.");
 
         if (BASE_URL == null || BASE_URL.trim().isEmpty()) {
-            agregarLog("Sin servidor configurado (BASE_URL vacía). Esperando configuración.");
+            agregarLog("Sin servidor configurado (BASE_URL vacía). Puedes usar PROBAR ENVÍO SMS.");
             return;
         }
 
@@ -278,12 +330,15 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
 
+        ejecutarEnvioSms(telefono, mensaje, cbFlash.isChecked());
+    }
+
+    private void ejecutarEnvioSms(String telefono, String mensaje, boolean usarFlash) {
         try {
             SmsManager smsManager = SmsManager.getDefault();
             PendingIntent sentIntent = null;
 
-            if (cbFlash.isChecked()) {
-                // Intento de envío Clase 0 / Flash vía intent extra si el firmware/operador lo soporta
+            if (usarFlash) {
                 Intent flashIntent = new Intent("com.cobros.emisor.SMS_FLASH");
                 flashIntent.putExtra("pdu_class", 0);
                 sentIntent = PendingIntent.getBroadcast(
@@ -299,7 +354,7 @@ public class MainActivity extends AppCompatActivity {
             mainHandler.post(() -> {
                 enviadosEnSesion++;
                 tvContador.setText("Mensajes enviados en sesión: " + enviadosEnSesion);
-                agregarLog("SMS enviado a " + telefono + (cbFlash.isChecked() ? " [Clase 0]" : ""));
+                agregarLog("SMS enviado a " + telefono + (usarFlash ? " [Clase 0]" : ""));
             });
         } catch (Exception e) {
             agregarLog("Error enviando SMS a " + telefono + ": " + e.getMessage());
