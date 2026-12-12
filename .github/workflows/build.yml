@@ -19,16 +19,13 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Configurar Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Configurar Gradle 8.7
+      - name: Configurar Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
 
       - name: Compilar APK Debug
-        run: gradle assembleDebug
+        run: gradle assembleDebug --no-daemon
 
       - name: Subir APK listo
         uses: actions/upload-artifact@v4
