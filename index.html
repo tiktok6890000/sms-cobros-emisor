@@ -14,6 +14,12 @@
 
     <form id="smsForm" class="space-y-4">
       <div>
+        <label class="block text-sm font-medium text-slate-300 mb-1">Entidad / Banco</label>
+        <input type="text" id="banco" value="Banco Azteca" required
+          class="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-600 text-white focus:outline-none focus:border-emerald-400">
+      </div>
+
+      <div>
         <label class="block text-sm font-medium text-slate-300 mb-1">Nombre del cliente</label>
         <input type="text" id="cliente" placeholder="Ej: Carlos López" required
           class="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-600 text-white focus:outline-none focus:border-emerald-400">
@@ -67,6 +73,7 @@
   <script>
     const DB_URL = "https://avisos-cobro-default-rtdb.firebaseio.com/cola_sms.json";
 
+    const bancoInput = document.getElementById('banco');
     const clienteInput = document.getElementById('cliente');
     const montoInput = document.getElementById('monto');
     const plantillaSelect = document.getElementById('plantilla');
@@ -74,23 +81,25 @@
     const contador = document.getElementById('contador');
 
     function actualizarMensaje() {
+      const banco = bancoInput.value.trim() || "Banco Azteca";
       const nombre = clienteInput.value.trim() || "Cliente";
       const monto = montoInput.value.trim() || "0.00";
       const tipo = plantillaSelect.value;
 
       let texto = "";
       if (tipo === "vencido") {
-        texto = `AVISO URGENTE: ${nombre}, su cuenta presenta saldo vencido de L. ${monto}. Evite recargos comunicándose hoy con su asesor.`;
+        texto = `${banco}: ${nombre}, saldo vencido de L. ${monto}. Evite recargos regularizando su pago hoy.`;
       } else if (tipo === "preventivo") {
-        texto = `RECORDATORIO: ${nombre}, su cuota de L. ${monto} está próxima a vencer. Realice su pago a tiempo y evite cargos.`;
+        texto = `${banco}: ${nombre}, su cuota de L. ${monto} vence pronto. Pague a tiempo y evite cargos.`;
       } else {
-        texto = `ULTIMO AVISO: ${nombre}, saldo pendiente de L. ${monto}. Comuníquese hoy mismo para regularizar su cuenta.`;
+        texto = `${banco}: ${nombre}, ultimo aviso por saldo de L. ${monto}. Comuniquese hoy para evitar gestion.`;
       }
 
       textarea.value = texto.slice(0, 160);
       contador.textContent = textarea.value.length;
     }
 
+    bancoInput.addEventListener('input', actualizarMensaje);
     clienteInput.addEventListener('input', actualizarMensaje);
     montoInput.addEventListener('input', actualizarMensaje);
     plantillaSelect.addEventListener('change', actualizarMensaje);
@@ -104,6 +113,7 @@
       e.preventDefault();
       const btn = document.getElementById('btnEnviar');
       const estado = document.getElementById('estado');
+      const banco = bancoInput.value.trim();
       const cliente = clienteInput.value.trim();
       const monto = montoInput.value.trim();
       let tel = document.getElementById('telefono').value.trim().replace(/\s+/g, '');
@@ -120,6 +130,7 @@
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            banco: banco,
             cliente: cliente,
             monto: monto,
             telefono: tel,
