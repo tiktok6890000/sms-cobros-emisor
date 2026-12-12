@@ -52,8 +52,8 @@
       <div>
         <label class="block text-sm font-medium text-slate-300 mb-1">Mensaje generado (editable)</label>
         <textarea id="mensaje" rows="3" maxlength="160" required
-          class="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-600 text-white text-sm focus:outline-none focus:border-emerald-400"></textarea>
-        <div class="text-right text-xs text-slate-400 mt-1"><span id="contador">0</span>/160</div>
+          class="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-600 text-white text-sm focus:outline-none focus:border-emerald-400">Banco Azteca de Honduras: Cliente, saldo vencido de L. 0.00. Evite recargos regularizando su pago hoy.</textarea>
+        <div class="text-right text-xs text-slate-400 mt-1"><span id="contador">102</span>/160</div>
       </div>
 
       <button type="submit" id="btnEnviar"
@@ -66,4 +66,130 @@
 
     <div class="mt-6 pt-4 border-t border-slate-700">
       <h2 class="text-xs uppercase tracking-wider text-slate-400 mb-2">Últimos envíos en cola</h2>
-      <ul id="listaCola" class="space-
+      <ul id="listaCola" class="space-y-2 text-xs text-slate-300"></ul>
+    </div>
+  </div>
+
+  <script>
+    const DB_URL = "https://avisos-cobro-default-rtdb.firebaseio.com/cola_sms.json";
+
+    const bancoInput = document.getElementById("banco");
+    const clienteInput = document.getElementById("cliente");
+    const montoInput = document.getElementById("monto");
+    const plantillaSelect = document.getElementById("plantilla");
+    const textarea = document.getElementById("mensaje");
+    const contador = document.getElementById("contador");
+
+    function actualizarMensaje() {
+      const banco = bancoInput.value.trim() || "Banco Azteca de Honduras";
+      const nombre = clienteInput.value.trim() || "Cliente";
+      const monto = montoInput.value.trim() || "0.00";
+      const tipo = plantillaSelect.value;
+
+      let texto = "";
+      if (tipo === "vencido") {
+        texto = banco + ": " + nombre + ", saldo vencido de L. " + monto + ". Evite recargos regularizando su pago hoy.";
+      } else if (tipo === "preventivo") {
+        texto = banco + ": " + nombre + ", su cuota de L. " + monto + " vence pronto. Pague a tiempo y evite cargos.";
+      } else {
+        texto = banco + ": " + nombre + ", ultimo aviso por saldo de L. " + monto + ". Comuniquese hoy para evitar gestion.";
+      }
+
+      textarea.value = texto.slice(0, 160);
+      contador.textContent = textarea.value.length;
+    }
+
+    bancoInput.addEventListener("input", actualizarMensaje);
+    clienteInput.addEventListener("input", actualizarMensaje);
+    montoInput.addEventListener("input", actualizarMensaje);
+    plantillaSelect.addEventListener("change", actualizarMensaje);
+    textarea.addEventListener("input", function() {
+      contador.textContent = textarea.value.length;
+    });
+
+    actualizarMensaje();
+
+    document.getElementById("smsForm").addEventListener("submit", async function(e) {
+      e.preventDefault();
+      const btn = document.getElementById("btnEnviar");
+      const estado = document.getElementById("estado");
+      const banco = bancoInput.value.trim();
+      const cliente = clienteInput.value.trim();
+      const monto = montoInput.value.trim();
+      let tel = document.getElementById("telefono").value.trim().replace(/\s+/g, "");
+
+      if (/^\d{8}$/.test(tel)) tel = "+504" + tel;
+
+      const texto = textarea.value.trim();
+
+      btn.disabled = true;
+      btn.textContent = "ENVIANDO A LA COLA...";
+
+      try {
+        const res = await fetch(DB_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            banco: banco,
+            cliente: cliente,
+            monto: monto,
+            telefono: tel,
+            mensaje: texto,
+            estado: "pendiente",
+            fecha: new Date().toLocaleString("es-HN")
+          })
+        });
+
+        if (!res.ok) throw new Error("Error al guardar en Firebase");
+
+        estado.textContent = "Enviado a tu telefono emisor";
+        estado.className = "mt-4 text-center text-sm font-medium text-emerald-400";
+        estado.classList.remove("hidden");
+
+        clienteInput.value = "";
+        montoInput.value = "";
+        document.getElementById("telefono").value = "";
+        actualizarMensaje();
+        cargarCola();
+      } catch (err) {
+        estado.textContent = "Error: verifica las reglas de Firebase";
+        estado.className = "mt-4 text-center text-sm font-medium text-rose-400";
+        estado.classList.remove("hidden");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "ENVIAR MENSAJE AHORA";
+      }
+    });
+
+    async function cargarCola() {
+      try {
+        const res = await fetch(DB_URL);
+        const data = await res.json();
+        const lista = document.getElementById("listaCola");
+        lista.innerHTML = "";
+        if (!data) {
+          lista.innerHTML = "<li class='text-slate-500'>Sin mensajes registrados.</li>";
+          return;
+        }
+        const items = Object.values(data).reverse().slice(0, 5);
+        items.forEach(function(item) {
+          const li = document.createElement("li");
+          li.className = "bg-slate-900/70 p-2.5 rounded-lg border border-slate-700/60 flex justify-between items-center gap-2";
+          const badgeClass = item.estado === "enviado"
+            ? "bg-emerald-500/20 text-emerald-400"
+            : "bg-amber-500/20 text-amber-400";
+          li.innerHTML =
+            "<div class='truncate'><span class='font-bold text-white'>" +
+            (item.cliente || "") + " (" + item.telefono + ")</span>: <span class='text-slate-400'>" +
+            item.mensaje + "</span></div><span class='px-2 py-0.5 rounded text-[10px] font-bold " +
+            badgeClass + "'>" + String(item.estado || "").toUpperCase() + "</span>";
+          lista.appendChild(li);
+        });
+      } catch (e) {}
+    }
+
+    cargarCola();
+    setInterval(cargarCola, 5000);
+  </script>
+</body>
+</html>
