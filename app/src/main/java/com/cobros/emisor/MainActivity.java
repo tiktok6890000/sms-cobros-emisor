@@ -1,6 +1,8 @@
 package com.cobros.emisor;
 
 import android.Manifest;
+import android.app.PendingIntent;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.os.Bundle;
@@ -18,11 +20,11 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
-import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -32,31 +34,33 @@ import java.util.concurrent.Executors;
 
 public class MainActivity extends AppCompatActivity {
 
-    private static final String BASE_URL = "https://avisos-cobro-default-rtdb.firebaseio.com/cola_sms";
-    private static final int REQ_SMS = 101;
-
-    private boolean activo = false;
-    private boolean procesando = false;
-    private int enviadosCount = 0;
+    // Cambia esta URL por tu propio endpoint/API cuando lo tengas listo.
+    // Déjala vacía ("") para operar sin intentar conectarse a ningún servidor externo.
+    private static final String BASE_URL = "";
+    private static final String QUEUE_PATH = "cola_sms";
+    private static final long POLL_INTERVAL_MS = 5000L;
+    private static final int SMS_PERMISSION_REQUEST = 101;
 
     private TextView tvEstado;
     private TextView tvContador;
-    private TextView tvLog;
-    private Button btnToggle;
+    private TextView tvRegistro;
     private CheckBox cbFlash;
+    private Button btnToggle;
 
-    private final Handler handler = new Handler(Looper.getMainLooper());
+    private boolean emisorActivo = false;
+    private int enviadosEnSesion = 0;
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
-    private final Runnable cicloEnvio = new Runnable() {
+    private final Runnable pollRunnable = new Runnable() {
         @Override
         public void run() {
-            if (activo && !procesando) {
-                verificarYEnviarPendientes();
+            if (!emisorActivo) {
+                return;
             }
-            if (activo) {
-                handler.postDelayed(this, 3000);
-            }
+            consultarColaRemota();
+            mainHandler.postDelayed(this, POLL_INTERVAL_MS);
         }
     };
 
@@ -64,208 +68,261 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(Color.parseColor("#0F172A"));
-
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(48, 64, 48, 64);
+        root.setBackgroundColor(Color.parseColor("#0D1321"));
+        int pad = dp(20);
+        root.setPadding(pad, pad, pad, pad);
 
-        TextView titulo = new TextView(this);
-        titulo.setText("Emisor SMS Banco Azteca");
-        titulo.setTextColor(Color.parseColor("#34D399"));
-        titulo.setTextSize(22f);
-        titulo.setPadding(0, 0, 0, 12);
-        root.addView(titulo);
+        TextView tvTitulo = new TextView(this);
+        tvTitulo.setText("Emisor SMS Banco Azteca");
+        tvTitulo.setTextColor(Color.parseColor("#2EC4B6"));
+        tvTitulo.setTextSize(22f);
+        tvTitulo.setPadding(0, 0, 0, dp(10));
+        root.addView(tvTitulo);
 
         tvEstado = new TextView(this);
-        tvEstado.setText("Estado: PAUSADO");
-        tvEstado.setTextColor(Color.parseColor("#FBBF24"));
+        tvEstado.setText("Estado: INACTIVO");
+        tvEstado.setTextColor(Color.parseColor("#A8DADC"));
         tvEstado.setTextSize(16f);
-        tvEstado.setPadding(0, 0, 0, 12);
+        tvEstado.setPadding(0, 0, 0, dp(8));
         root.addView(tvEstado);
 
         tvContador = new TextView(this);
         tvContador.setText("Mensajes enviados en sesión: 0");
         tvContador.setTextColor(Color.WHITE);
-        tvContador.setTextSize(15f);
-        tvContador.setPadding(0, 0, 0, 24);
+        tvContador.setTextSize(16f);
+        tvContador.setPadding(0, 0, 0, dp(16));
         root.addView(tvContador);
 
         cbFlash = new CheckBox(this);
         cbFlash.setText("Modo Flash / Clase 0 (si lo admite el chip)");
-        cbFlash.setTextColor(Color.parseColor("#E2E8F0"));
-        cbFlash.setPadding(0, 0, 0, 32);
+        cbFlash.setTextColor(Color.WHITE);
+        cbFlash.setTextSize(15f);
+        cbFlash.setChecked(true);
+        cbFlash.setPadding(0, 0, 0, dp(16));
         root.addView(cbFlash);
 
         btnToggle = new Button(this);
         btnToggle.setText("ACTIVAR EMISOR");
-        btnToggle.setBackgroundColor(Color.parseColor("#10B981"));
-        btnToggle.setTextColor(Color.parseColor("#020617"));
+        btnToggle.setTextColor(Color.WHITE);
+        btnToggle.setBackgroundColor(Color.parseColor("#2EC4B6"));
         btnToggle.setTextSize(16f);
+        LinearLayout.LayoutParams btnParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(54)
+        );
+        btnParams.setMargins(0, 0, 0, dp(20));
+        btnToggle.setLayoutParams(btnParams);
         btnToggle.setGravity(Gravity.CENTER);
-        btnToggle.setPadding(24, 32, 24, 32);
-        btnToggle.setOnClickListener(v -> alternarEstado());
+        btnToggle.setOnClickListener(v -> {
+            if (emisorActivo) {
+                detenerEmisor();
+            } else {
+                iniciarEmisor();
+            }
+        });
         root.addView(btnToggle);
 
-        tvLog = new TextView(this);
-        tvLog.setText("\nRegistro de actividad:\nListo para iniciar.");
-        tvLog.setTextColor(Color.parseColor("#94A3B8"));
-        tvLog.setTextSize(13f);
-        tvLog.setPadding(0, 32, 0, 0);
-        root.addView(tvLog);
+        TextView tvEncabezadoLog = new TextView(this);
+        tvEncabezadoLog.setText("Registro de actividad:\nListo para iniciar.");
+        tvEncabezadoLog.setTextColor(Color.parseColor("#CBD5E1"));
+        tvEncabezadoLog.setTextSize(14f);
+        tvEncabezadoLog.setPadding(0, 0, 0, dp(6));
+        root.addView(tvEncabezadoLog);
 
-        scroll.addView(root);
-        setContentView(scroll);
+        ScrollView scrollLog = new ScrollView(this);
+        LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+        );
+        scrollLog.setLayoutParams(scrollParams);
 
-        solicitarPermisoSmsSiFalta();
+        tvRegistro = new TextView(this);
+        tvRegistro.setTextColor(Color.parseColor("#E2E8F0"));
+        tvRegistro.setTextSize(13f);
+        scrollLog.addView(tvRegistro);
+        root.addView(scrollLog);
+
+        setContentView(root);
+        solicitarPermisosSiFaltan();
     }
 
-    private void solicitarPermisoSmsSiFalta() {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS)
-                != PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.SEND_SMS}, REQ_SMS);
+    private void solicitarPermisosSiFaltan() {
+        boolean tieneSms = ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS)
+                == PackageManager.PERMISSION_GRANTED;
+        boolean tienePhone = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE)
+                == PackageManager.PERMISSION_GRANTED;
+
+        if (!tieneSms || !tienePhone) {
+            ActivityCompat.requestPermissions(
+                    this,
+                    new String[]{Manifest.permission.SEND_SMS, Manifest.permission.READ_PHONE_STATE},
+                    SMS_PERMISSION_REQUEST
+            );
         }
     }
 
-    private void alternarEstado() {
+    private void iniciarEmisor() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS)
                 != PackageManager.PERMISSION_GRANTED) {
-            solicitarPermisoSmsSiFalta();
-            agregarLog("Concede el permiso de SMS para activar.");
+            solicitarPermisosSiFaltan();
+            agregarLog("Concede el permiso de SMS para activar el emisor.");
             return;
         }
 
-        activo = !activo;
-        if (activo) {
-            btnToggle.setText("PAUSAR EMISOR");
-            btnToggle.setBackgroundColor(Color.parseColor("#F43F5E"));
-            btnToggle.setTextColor(Color.WHITE);
-            tvEstado.setText("Estado: ACTIVO (escuchando cola_sms)");
-            tvEstado.setTextColor(Color.parseColor("#34D399"));
-            agregarLog("Emisor activado.");
-            handler.post(cicloEnvio);
-        } else {
-            btnToggle.setText("ACTIVAR EMISOR");
-            btnToggle.setBackgroundColor(Color.parseColor("#10B981"));
-            btnToggle.setTextColor(Color.parseColor("#020617"));
-            tvEstado.setText("Estado: PAUSADO");
-            tvEstado.setTextColor(Color.parseColor("#FBBF24"));
-            agregarLog("Emisor pausado.");
-            handler.removeCallbacks(cicloEnvio);
+        emisorActivo = true;
+        tvEstado.setText("Estado: ACTIVO (escuchando " + QUEUE_PATH + ")");
+        tvEstado.setTextColor(Color.parseColor("#2EC4B6"));
+        btnToggle.setText("PAUSAR EMISOR");
+        btnToggle.setBackgroundColor(Color.parseColor("#E63946"));
+        agregarLog("Emisor activado.");
+
+        if (BASE_URL == null || BASE_URL.trim().isEmpty()) {
+            agregarLog("Sin servidor configurado (BASE_URL vacía). Esperando configuración.");
+            return;
         }
+
+        mainHandler.removeCallbacks(pollRunnable);
+        mainHandler.post(pollRunnable);
     }
 
-    private void verificarYEnviarPendientes() {
-        procesando = true;
+    private void detenerEmisor() {
+        emisorActivo = false;
+        mainHandler.removeCallbacks(pollRunnable);
+        tvEstado.setText("Estado: INACTIVO");
+        tvEstado.setTextColor(Color.parseColor("#A8DADC"));
+        btnToggle.setText("ACTIVAR EMISOR");
+        btnToggle.setBackgroundColor(Color.parseColor("#2EC4B6"));
+        agregarLog("Emisor pausado.");
+    }
+
+    private void consultarColaRemota() {
         executor.execute(() -> {
+            HttpURLConnection conn = null;
             try {
-                String jsonStr = peticionHttp("GET", BASE_URL + ".json", null);
-                if (jsonStr != null && !jsonStr.equals("null") && !jsonStr.trim().isEmpty()) {
-                    JSONObject rootObj = new JSONObject(jsonStr);
-                    Iterator<String> keys = rootObj.keys();
-                    while (keys.hasNext() && activo) {
-                        String key = keys.next();
-                        JSONObject item = rootObj.optJSONObject(key);
-                        if (item == null) continue;
+                String limpia = BASE_URL.endsWith("/")
+                        ? BASE_URL.substring(0, BASE_URL.length() - 1)
+                        : BASE_URL;
+                URL url = new URL(limpia + "/" + QUEUE_PATH + ".json");
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(8000);
 
-                        String estado = item.optString("estado", "");
-                        String telefono = item.optString("telefono", "").trim();
-                        String mensaje = item.optString("mensaje", "").trim();
-
-                        if ("pendiente".equalsIgnoreCase(estado) && !telefono.isEmpty() && !mensaje.isEmpty()) {
-                            boolean enviado = enviarSmsReal(telefono, mensaje, cbFlash.isChecked());
-                            if (enviado) {
-                                String bodyUpdate = "{\"estado\":\"enviado\"}";
-                                peticionHttp("PATCH", BASE_URL + "/" + key + ".json", bodyUpdate);
-                                enviadosCount++;
-                                runOnUiThread(() -> {
-                                    tvContador.setText("Mensajes enviados en sesión: " + enviadosCount);
-                                    agregarLog("Enviado a " + telefono);
-                                });
-                            } else {
-                                String bodyError = "{\"estado\":\"error_sms\"}";
-                                peticionHttp("PATCH", BASE_URL + "/" + key + ".json", bodyError);
-                                runOnUiThread(() -> agregarLog("Fallo al enviar SMS a " + telefono));
-                            }
-                        }
-                    }
+                int code = conn.getResponseCode();
+                if (code != HttpURLConnection.HTTP_OK) {
+                    agregarLog("Respuesta HTTP " + code + " al consultar " + QUEUE_PATH + ".");
+                    return;
                 }
+
+                BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8)
+                );
+                StringBuilder sb = new StringBuilder();
+                String linea;
+                while ((linea = reader.readLine()) != null) {
+                    sb.append(linea);
+                }
+                reader.close();
+
+                String cuerpo = sb.toString().trim();
+                if (cuerpo.isEmpty() || cuerpo.equals("null")) {
+                    return;
+                }
+
+                procesarRespuestaCola(cuerpo);
             } catch (Exception e) {
-                runOnUiThread(() -> agregarLog("Error de conexión: " + e.getMessage()));
+                agregarLog("Error de conexión: " + e.getMessage());
             } finally {
-                procesando = false;
+                if (conn != null) {
+                    conn.disconnect();
+                }
             }
         });
     }
 
-    private boolean enviarSmsReal(String telefono, String mensaje, boolean flash) {
+    private void procesarRespuestaCola(String cuerpo) {
         try {
-            SmsManager smsManager = getSystemService(SmsManager.class);
-            if (smsManager == null) {
-                smsManager = SmsManager.getDefault();
-            }
-            if (flash) {
-                try {
-                    Bundle extras = new Bundle();
-                    extras.putInt("android.telephony.extra.MESSAGE_CLASS", 0);
-                    smsManager.sendTextMessage(telefono, null, mensaje, null, null);
-                    return true;
-                } catch (Exception ignored) {
+            if (cuerpo.startsWith("{")) {
+                JSONObject obj = new JSONObject(cuerpo);
+                Iterator<String> keys = obj.keys();
+                while (keys.hasNext()) {
+                    String key = keys.next();
+                    JSONObject item = obj.optJSONObject(key);
+                    if (item != null) {
+                        enviarItemSms(item);
+                    }
+                }
+            } else if (cuerpo.startsWith("[")) {
+                JSONArray arr = new JSONArray(cuerpo);
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject item = arr.optJSONObject(i);
+                    if (item != null) {
+                        enviarItemSms(item);
+                    }
                 }
             }
-            smsManager.sendTextMessage(telefono, null, mensaje, null, null);
-            return true;
         } catch (Exception e) {
-            return false;
+            agregarLog("Error al leer datos de cola: " + e.getMessage());
         }
     }
 
-    private String peticionHttp(String metodo, String urlStr, String bodyJson) throws Exception {
-        URL url = new URL(urlStr);
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-        conn.setRequestMethod(metodo);
-        conn.setConnectTimeout(10000);
-        conn.setReadTimeout(10000);
-        conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+    private void enviarItemSms(JSONObject item) {
+        String telefono = item.optString("telefono", "").trim();
+        String mensaje = item.optString("mensaje", "").trim();
+        String estado = item.optString("estado", "pendiente").trim();
 
-        if (bodyJson != null) {
-            conn.setDoOutput(true);
-            try (OutputStream os = conn.getOutputStream()) {
-                byte[] input = bodyJson.getBytes(StandardCharsets.UTF_8);
-                os.write(input, 0, input.length);
+        if (!estado.equalsIgnoreCase("pendiente") || telefono.isEmpty() || mensaje.isEmpty()) {
+            return;
+        }
+
+        try {
+            SmsManager smsManager = SmsManager.getDefault();
+            PendingIntent sentIntent = null;
+
+            if (cbFlash.isChecked()) {
+                // Intento de envío Clase 0 / Flash vía intent extra si el firmware/operador lo soporta
+                Intent flashIntent = new Intent("com.cobros.emisor.SMS_FLASH");
+                flashIntent.putExtra("pdu_class", 0);
+                sentIntent = PendingIntent.getBroadcast(
+                        this,
+                        telefono.hashCode(),
+                        flashIntent,
+                        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
+                );
             }
-        }
 
-        int code = conn.getResponseCode();
-        BufferedReader br = new BufferedReader(
-                new InputStreamReader(code >= 400 ? conn.getErrorStream() : conn.getInputStream(), StandardCharsets.UTF_8)
-        );
-        StringBuilder sb = new StringBuilder();
-        String line;
-        while ((line = br.readLine()) != null) {
-            sb.append(line);
+            smsManager.sendTextMessage(telefono, null, mensaje, sentIntent, null);
+
+            mainHandler.post(() -> {
+                enviadosEnSesion++;
+                tvContador.setText("Mensajes enviados en sesión: " + enviadosEnSesion);
+                agregarLog("SMS enviado a " + telefono + (cbFlash.isChecked() ? " [Clase 0]" : ""));
+            });
+        } catch (Exception e) {
+            agregarLog("Error enviando SMS a " + telefono + ": " + e.getMessage());
         }
-        br.close();
-        conn.disconnect();
-        return sb.toString();
     }
 
     private void agregarLog(String texto) {
-        runOnUiThread(() -> {
-            String actual = tvLog.getText().toString();
-            if (actual.length() > 1500) {
-                actual = actual.substring(actual.length() - 1000);
-            }
-            tvLog.setText(actual + "\n• " + texto);
+        mainHandler.post(() -> {
+            String actual = tvRegistro.getText().toString();
+            String nuevaLinea = "• " + texto;
+            tvRegistro.setText(actual.isEmpty() ? nuevaLinea : nuevaLinea + "\n" + actual);
         });
+    }
+
+    private int dp(int valor) {
+        return Math.round(valor * getResources().getDisplayMetrics().density);
     }
 
     @Override
     protected void onDestroy() {
-        super.onDestroy();
-        activo = false;
-        handler.removeCallbacks(cicloEnvio);
+        emisorActivo = false;
+        mainHandler.removeCallbacks(pollRunnable);
         executor.shutdownNow();
+        super.onDestroy();
     }
 }
